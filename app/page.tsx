@@ -5,17 +5,20 @@ import { AnalyticsDashboard } from "@/components/analytics-dashboard"
 import { ProcurementModule } from "@/components/procurement-module"
 import { LoginForm } from "@/components/login-form"
 import { useAppStore } from "@/lib/store"
+// Importamos los tipos de datos reales de la BD para usarlos en el historial
+import type { SolicitudProcesada } from "@/lib/utils" 
 import { User, Bell, LogOut, ClipboardList, CheckCircle, XCircle, History, X, Clock, Sun, Moon } from "lucide-react"
 
-// Definimos una interfaz simple para el historial
-interface HistoryItem {
-  id: string;
-  name: string;
-  price: number;
-  requester: string;
+// Definimos la interfaz del historial usando los campos de SolicitudProcesada,
+// y añadimos los metadatos de historial.
+interface HistoryItem extends SolicitudProcesada {
+  requester: string; // Asumimos que viene del ítem pendiente
   status: 'approved' | 'rejected';
-  date: string;
+  date: string; // Hora de la decisión
 }
+
+// NOTA: Asumimos que la lista 'pendingApprovals' en el store ahora contiene SolicitudProcesada
+// o un tipo que extiende SolicitudProcesada con el campo 'requester'.
 
 export default function Page() {
   const { userRole, isAuthenticated, logout, pendingApprovals } = useAppStore()
@@ -28,7 +31,6 @@ export default function Page() {
   const [showHistoryModal, setShowHistoryModal] = useState(false)
 
   // LÓGICA TEMA CLARO/OSCURO
-  // Empieza en 'true' (oscuro) por defecto
   const [isDarkMode, setIsDarkMode] = useState(true)
 
   useEffect(() => {
@@ -57,13 +59,18 @@ export default function Page() {
     setVisiblePending(pendingApprovals)
   }, [pendingApprovals])
 
+  // Función de proceso modificada para usar los campos de SolicitudProcesada
   const handleProcess = (id: string, status: 'approved' | 'rejected') => {
-    const item = visiblePending.find(i => i.id === id)
+    // Usamos 'find' en el estado local de pendientes
+    const item = visiblePending.find(i => i.id === id) as (SolicitudProcesada & { requester?: string }) // Asumimos que 'requester' puede venir del item
+
     if (!item) return
 
+    // Construimos el HistoryItem asegurando que todos los campos de SolicitudProcesada estén presentes
     const historyItem: HistoryItem = {
       ...item,
-      requester: (item as any).requester || "Requester View",
+      // Usamos el campo 'proveedor.nombre' como un buen identificador para el historial
+      requester: item.proveedor.nombre || "Requester View", 
       status: status,
       date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
@@ -76,7 +83,6 @@ export default function Page() {
   }
 
   return (
-    // CAMBIO MAIN: Usamos bg-slate-100. Es un blanco roto/gris azulado mucho más suave que el blanco puro.
     <main className="min-h-screen pb-20 transition-colors duration-500
       bg-slate-100 text-slate-900
       dark:bg-[#050505] dark:text-foreground"
@@ -258,13 +264,17 @@ export default function Page() {
                           <span className="text-blue-600 dark:text-blue-400 font-bold text-lg">#{idx + 1}</span>
                         </div>
                         <div>
-                          <h4 className="font-bold text-lg text-slate-900 dark:text-white">{item.name}</h4>
+                          {/* Ahora usamos descripcion */}
+                          <h4 className="font-bold text-lg text-slate-900 dark:text-white">{item.descripcion}</h4> 
                           <div className="flex gap-3 text-sm text-slate-500 dark:text-muted-foreground">
                             <span className="flex items-center gap-1">
-                               <User className="w-3 h-3" /> {(item as any).requester || "Requester View"}
+                               <User className="w-3 h-3" /> {item.proveedor.nombre || "Requester View"}
                             </span>
                             <span>•</span>
-                            <span className="font-mono text-slate-900 dark:text-white">€{item.price}</span>
+                             {/* Ahora usamos costo_varianza */}
+                            <span className="font-mono text-slate-900 dark:text-white">
+                              Varianza: €{item.datos_financieros.costo_varianza.toFixed(2)}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -355,9 +365,10 @@ export default function Page() {
                           {item.status === 'approved' ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
                         </div>
                         <div>
-                          <p className="font-medium text-slate-900 dark:text-white">{item.name}</p>
+                           {/* Ahora usamos descripcion */}
+                          <p className="font-medium text-slate-900 dark:text-white">{item.descripcion}</p>
                           <p className="text-xs text-slate-500 dark:text-muted-foreground">
-                            {item.requester} • <span className="font-mono text-slate-700 dark:text-white/60">€{item.price}</span>
+                            {item.proveedor.nombre} • <span className="font-mono text-slate-700 dark:text-white/60">Varianza: €{item.datos_financieros.costo_varianza.toFixed(2)}</span>
                           </p>
                         </div>
                       </div>

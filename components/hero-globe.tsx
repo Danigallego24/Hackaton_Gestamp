@@ -1,27 +1,95 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState, useMemo } from "react"
 import createGlobe from "cobe"
 import { useAppStore } from "@/lib/store"
-import { COUNTRIES } from "@/lib/mock-data"
 import { motion, AnimatePresence } from "framer-motion"
-import { X, ShoppingBag } from "lucide-react"
+import { X, Truck, Landmark, Loader2 } from "lucide-react" 
+import { 
+  SolicitudProcesada, 
+  transformRawDataToGlobe, 
+  CountryGlobeData 
+} from "@/lib/utils" 
 
 interface HeroGlobeProps {
   isDarkMode?: boolean
 }
 
+// --- HOOK DE DATOS (Fetch y Transformación) ---
+function useGlobeData() {
+    const [data, setData] = useState<CountryGlobeData[]>([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const setAllTransactions = useAppStore(state => state.setAllTransactions);
+    
+
+    useEffect(() => {
+        async function fetchData() {
+            try {
+                setIsLoading(true);
+                // 1. Fetch de los datos de la BD
+                const response = await fetch('/api/resultados'); 
+                
+                if (!response.ok) {
+                    throw new Error(`Error ${response.status}: Fallo al cargar datos de la API.`);
+                }
+                
+                const rawData: SolicitudProcesada[] = await response.json();
+                
+                // 2. Almacenamos las transacciones crudas en el store para usarlas en el Compliance Hub
+                setAllTransactions(rawData);
+
+                // 3. Transformamos para el Globo
+                const transformedData = transformRawDataToGlobe(rawData);
+                
+                setData(transformedData);
+                setError(null);
+            } catch (err: any) {
+                console.error("Error al obtener datos del globo:", err);
+                setError(err.message || "Error desconocido al cargar datos.");
+            } finally {
+                setIsLoading(false);
+            }
+        }
+        fetchData();
+    }, [setAllTransactions]); // Dependencia del store
+
+    return { data, isLoading, error };
+}
+// -----------------------------------------------------------
+
+
 export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const { selectedCountry, setSelectedCountry } = useAppStore()
+  
+  const { data: allCountriesData, isLoading, error } = useGlobeData();
+  
+  const { 
+    selectedCountry, 
+    setSelectedCountry, 
+    selectedSupplier, 
+    setSelectedSupplier 
+  } = useAppStore();
+
+  const currentCountrySuppliers = useMemo(() => {
+    return selectedCountry ? selectedCountry.suppliers : [];
+  }, [selectedCountry]);
+  
+  // Sincronizar los marcadores del globo con los datos obtenidos
+  const globeMarkers = useMemo(() => {
+    return allCountriesData.map(c => ({ 
+      // 🐛 CORRECCIÓN DEL ERROR TS2322: Aseguramos que la ubicación es una tupla [number, number]
+      location: [c.lat, c.lng] as [number, number], 
+      size: 0.05 
+    }));
+  }, [allCountriesData]);
+
 
   useEffect(() => {
     let phi = 0
 
-    if (!canvasRef.current) return
+    if (!canvasRef.current || allCountriesData.length === 0) return
 
-    // --- CONFIGURACIÓN CONDICIONAL DE LA BOLA ---
-    // Aquí está la clave: cambiamos la base según el modo, pero mantenemos el azul.
     const globe = createGlobe(canvasRef.current, {
       devicePixelRatio: 2,
       width: 1000 * 2,
@@ -30,18 +98,14 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
       theta: 0,
       mapSamples: 16000,
       mapBrightness: 6,
-      markers: COUNTRIES.map((c) => ({ location: [c.lat, c.lng], size: 0.05 })),
+      markers: globeMarkers, 
       diffuse: 1.2,
 
-      // 1. Modo de iluminación y Color Base (CAMBIAN SEGÚN EL TEMA)
-      // Si es claro (isDarkMode false), dark es 0 y la base es BLANCA [1,1,1]
       dark: isDarkMode ? 1 : 0, 
       baseColor: isDarkMode ? [0.05, 0.05, 0.2] : [1, 1, 1],
 
-      // 2. Puntos y Resplandor (SIEMPRE AZULES, NO CAMBIAN)
-      // Mantenemos el azul intenso que pediste en ambas versiones
-      markerColor: [0.1, 0.8, 1], // Puntos Cyan brillantes
-      glowColor: [0, 0.5, 1],     // Resplandor Azul fuerte
+      markerColor: [0.1, 0.8, 1],
+      glowColor: [0, 0.5, 1],
 
       onRender: (state) => {
         state.phi = phi
@@ -52,15 +116,44 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
     return () => {
       globe.destroy()
     }
-    // IMPORTANTE: Añadimos isDarkMode a las dependencias para que la bola
-    // se regenere con los nuevos colores al cambiar el switch.
-  }, [isDarkMode])
+  }, [isDarkMode, allCountriesData, globeMarkers])
+
+  // Función para manejar la selección del proveedor y el scroll
+  const handleSelectSupplier = (supplierId: string) => {
+    const supplier = currentCountrySuppliers.find((s) => s.id === supplierId);
+    setSelectedSupplier(supplier || null); 
+
+    const element = document.getElementById("procurement-module")
+    element?.scrollIntoView({ behavior: "smooth" })
+  }
+
+  // --- Manejo de Estados de Carga y Error ---
+  if (isLoading) {
+    return (
+      <div className="relative w-full h-[600px] flex items-center justify-center">
+        <Loader2 className="w-10 h-10 text-blue-500 animate-spin" />
+        <p className="ml-3 text-lg text-slate-600 dark:text-muted-foreground">Cargando datos globales...</p>
+      </div>
+    );
+  }
+
+  if (error || allCountriesData.length === 0) {
+    return (
+      <div className="relative w-full h-[600px] flex flex-col items-center justify-center text-center p-10">
+        <X className="w-10 h-10 text-red-500 mb-3" />
+        <h2 className="text-xl font-bold dark:text-white">Error de Carga de Datos</h2>
+        <p className="text-slate-500 dark:text-muted-foreground max-w-md">
+          {error || "No se encontraron datos de transacciones geo-categorizadas para mostrar."}
+        </p>
+      </div>
+    );
+  }
+  // ------------------------------------------
 
   return (
     <div className="relative w-full h-[600px] flex items-center justify-center overflow-hidden">
       
       {/* FONDO AMBIENTAL DETRÁS DE LA BOLA */}
-      {/* En modo claro, ponemos un halo azul suave detrás para reforzar el "glow" azul sobre el blanco */}
       <div className={`absolute w-[800px] h-[800px] rounded-full -z-0 transition-opacity duration-500 pointer-events-none bg-blue-100/40 blur-3xl
         ${isDarkMode ? "opacity-0" : "opacity-100"}`} 
       />
@@ -93,10 +186,14 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
           </p>
 
           <div className="flex flex-wrap gap-2 mb-8">
-            {COUNTRIES.map((country) => (
+            {/* Iteramos sobre los datos reales de la BD */}
+            {allCountriesData.map((country) => ( 
               <button
                 key={country.code}
-                onClick={() => setSelectedCountry(country)}
+                onClick={() => {
+                   setSelectedCountry(country)
+                   setSelectedSupplier(null) 
+                }}
                 className={`px-4 py-2 rounded-full transition-all text-sm font-medium flex items-center gap-2 border ${
                   selectedCountry?.code === country.code
                     ? "bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-600/20"
@@ -115,7 +212,7 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
         </motion.div>
       </div>
 
-      {/* POPUP CATÁLOGO */}
+      {/* POPUP PROVEEDORES */}
       <AnimatePresence>
         {selectedCountry && (
           <motion.div
@@ -132,8 +229,8 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
               ${isDarkMode ? "bg-white/5 border-white/10" : "bg-slate-50/80 border-slate-200"}`}
             >
               <h3 className={`font-bold flex items-center gap-2 ${isDarkMode ? "text-white" : "text-slate-900"}`}>
-                <span className="w-2 h-2 rounded-full bg-green-500" />
-                {selectedCountry.name} Catalog
+                <Truck className="w-4 h-4 text-amber-500" />
+                Proveedores en {selectedCountry.code}
               </h3>
               <button
                 onClick={() => setSelectedCountry(null)}
@@ -147,41 +244,61 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
               <p className={`text-xs mb-3 uppercase tracking-wider font-semibold
                 ${isDarkMode ? "text-muted-foreground" : "text-slate-500"}`}
               >
-                Available Categories
+                Proveedores Potenciales de Tail Spend
               </p>
               <div className="space-y-2">
-                {Array.from(new Set(selectedCountry.catalog.map((p) => p.category))).map((category) => (
-                  <div
-                    key={category}
-                    className={`flex items-center justify-between p-2 rounded transition-colors
-                      ${isDarkMode 
-                        ? "bg-white/5 hover:bg-white/10" 
-                        : "bg-slate-100 hover:bg-slate-200/50"}`}
+                {currentCountrySuppliers.map((supplier) => (
+                  <button
+                    key={supplier.id}
+                    onClick={() => handleSelectSupplier(supplier.id)}
+                    className={`flex items-center justify-between p-2 rounded transition-all w-full text-left border ${
+                      selectedSupplier?.id === supplier.id
+                        ? "bg-blue-600 text-white border-blue-600 shadow-md"
+                        : isDarkMode
+                        ? "bg-white/5 hover:bg-white/10 border-transparent text-gray-200 hover:border-white/10"
+                        : "bg-slate-100 hover:bg-slate-200/50 border-transparent text-slate-700 hover:border-slate-300"
+                    }`}
                   >
-                    <span className={`text-sm ${isDarkMode ? "text-gray-200" : "text-slate-700"}`}>{category}</span>
-                    <span className="text-xs bg-blue-500/20 text-blue-500 px-2 py-0.5 rounded-full font-medium">
-                      {selectedCountry.catalog.filter((p) => p.category === category).length} items
+                    <div className="flex items-center gap-2">
+                        <Landmark className={`w-3 h-3 ${selectedSupplier?.id === supplier.id ? 'text-white' : 'text-blue-500'}`} />
+                        <span className={`text-sm font-medium ${selectedSupplier?.id === supplier.id ? 'text-white' : isDarkMode ? 'text-gray-200' : 'text-slate-700'}`}>{supplier.name}</span>
+                    </div>
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                       selectedSupplier?.id === supplier.id
+                        ? "bg-white/20 text-white"
+                        : "bg-blue-500/20 text-blue-500"
+                    }`}>
+                      {supplier.itemsCount} items
                     </span>
-                  </div>
+                  </button>
                 ))}
+                
+                {currentCountrySuppliers.length === 0 && (
+                     <p className="text-center py-4 text-xs italic text-slate-400 dark:text-muted-foreground">
+                        No hay proveedores de alta dispersión en este país.
+                     </p>
+                )}
               </div>
+            </div>
 
-              <div className={`mt-4 pt-4 border-t ${isDarkMode ? "border-white/10" : "border-slate-100"}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`text-xs ${isDarkMode ? "text-muted-foreground" : "text-slate-500"}`}>Total Items</span>
-                  <span className={`text-sm font-bold ${isDarkMode ? "text-white" : "text-slate-900"}`}>{selectedCountry.catalog.length}</span>
-                </div>
-                <button
-                  onClick={() => {
-                    const element = document.getElementById("procurement-module")
-                    element?.scrollIntoView({ behavior: "smooth" })
-                  }}
-                  className="w-full mt-2 bg-blue-600 hover:bg-blue-500 text-white text-sm py-2 rounded flex items-center justify-center gap-2 transition-colors shadow-lg shadow-blue-600/20"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  View Products
-                </button>
-              </div>
+            <div className="p-4 border-t transition-colors duration-500
+              border-slate-100 bg-white
+              dark:border-white/10 dark:bg-black/20"
+            >
+              <button
+                onClick={() => handleSelectSupplier(selectedSupplier?.id || currentCountrySuppliers[0]?.id)}
+                disabled={!selectedSupplier && currentCountrySuppliers.length === 0}
+                className={`w-full text-sm py-2 rounded flex items-center justify-center gap-2 transition-colors shadow-lg shadow-blue-600/20 font-medium
+                  ${!selectedSupplier && currentCountrySuppliers.length > 0 
+                     ? "bg-blue-600 hover:bg-blue-500 text-white"
+                     : selectedSupplier
+                     ? "bg-blue-600 hover:bg-blue-500 text-white"
+                     : "bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed shadow-none"
+                  }`}
+              >
+                <Truck className="w-4 h-4" />
+                Ver Estado de Compliance
+              </button>
             </div>
           </motion.div>
         )}
