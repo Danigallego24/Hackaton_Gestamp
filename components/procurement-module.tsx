@@ -1,22 +1,36 @@
 "use client"
 
 import type React from "react"
-import { useState } from "react"
+import { useState, useMemo } from "react"
 import { useAppStore } from "@/lib/store"
 import { PRODUCTS_DB, COUNTRIES } from "@/lib/mock-data"
-import { Search, ShoppingCart, AlertTriangle, CheckCircle2, Globe, ShieldCheck, ChevronDown } from "lucide-react"
+import { GlassSelect } from "@/components/ui/glass-select" 
+import { Search, ShoppingCart, AlertTriangle, CheckCircle2, Globe, ShieldCheck, Filter } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 
 export function ProcurementModule() {
   const { selectedCountry, setSelectedCountry, userRole, addToCart, requestApproval } = useAppStore()
+  
   const [searchQuery, setSearchQuery] = useState("")
+  const [selectedCategory, setSelectedCategory] = useState("")
   const [searchResults, setSearchResults] = useState<typeof PRODUCTS_DB>([])
   const [hasSearched, setHasSearched] = useState(false)
+
+  // Opciones para el select de Categorías
+  const categoryOptions = useMemo(() => {
+    const cats = Array.from(new Set(PRODUCTS_DB.map((p) => p.category))).sort()
+    return cats.map(c => ({ value: c, label: c }))
+  }, [])
+
+  // Opciones para el select de Países
+  const countryOptions = useMemo(() => {
+    return COUNTRIES.map(c => ({ value: c.code, label: c.name }))
+  }, [])
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     if (!searchQuery.trim()) return
-
+    setSelectedCategory("")
     const results = PRODUCTS_DB.filter(
       (p) =>
         p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -26,11 +40,24 @@ export function ProcurementModule() {
     setHasSearched(true)
   }
 
+  const handleCategoryChange = (category: string) => {
+    setSelectedCategory(category)
+    if(category === "") return; 
+
+    setSearchQuery("") 
+    const results = PRODUCTS_DB.filter((p) => p.category === category)
+    setSearchResults(results)
+    setHasSearched(true)
+  }
+
+  const handleCountryChange = (code: string) => {
+     const country = COUNTRIES.find((c) => c.code === code) || null
+     setSelectedCountry(country)
+  }
+
   const checkCompliance = (product: (typeof PRODUCTS_DB)[0]) => {
     if (!selectedCountry) return { status: "error", message: "Select a country first" }
-
     const inCatalog = selectedCountry.catalog.some((p) => p.id === product.id)
-
     if (inCatalog) {
       return { status: "success", message: "In Catalog - Approved for Direct Purchase" }
     } else {
@@ -39,8 +66,10 @@ export function ProcurementModule() {
   }
 
   return (
-    <div id="procurement-module" className="p-6 max-w-7xl mx-auto">
+    <div id="procurement-module" className="w-full">
       <div className="glass-card rounded-xl p-8 border-t-4 border-t-blue-500">
+        
+        {/* HEADER: Título y Selector de País */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
           <div>
             <h2 className="text-2xl font-bold text-white flex items-center gap-3">
@@ -54,58 +83,89 @@ export function ProcurementModule() {
             </p>
           </div>
 
-          <div className="relative">
-            <div className="flex items-center gap-2 px-4 py-2 bg-black/40 rounded-lg border border-white/10">
-              <Globe className="w-4 h-4 text-blue-400" />
-              <select
+          {/* Selector de País con GlassSelect */}
+          <div className="w-[200px]">
+             <GlassSelect 
                 value={selectedCountry?.code || ""}
-                onChange={(e) => {
-                  const country = COUNTRIES.find((c) => c.code === e.target.value) || null
-                  setSelectedCountry(country)
-                }}
-                className="bg-transparent text-white border-none focus:ring-0 cursor-pointer min-w-[150px] appearance-none"
-              >
-                <option value="" disabled>
-                  Select Region
-                </option>
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code} className="bg-gray-900 text-white">
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-muted-foreground pointer-events-none absolute right-4" />
-            </div>
+                onChange={handleCountryChange}
+                options={countryOptions}
+                placeholder="Select Region"
+                icon={Globe}
+             />
           </div>
         </div>
 
-        {/* Search Bar */}
-        <form onSubmit={handleSearch} className="relative max-w-2xl mx-auto mb-12">
-          <div className="relative group">
-            <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 to-cyan-600 rounded-lg blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
+        {/* BARRA DE HERRAMIENTAS */}
+        <div className="flex flex-col md:flex-row gap-6 mb-12 max-w-5xl mx-auto">
+            
+          {/* 1. Selector de Categoría */}
+          <div className="relative group min-w-[280px]">
+             {/* Glow effect only if country selected */}
+             <div className={`absolute -inset-1 bg-gradient-to-r from-blue-600 to-cyan-600 rounded-lg blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200 ${!selectedCountry ? 'hidden' : 'block'}`}></div>
+             
+             <GlassSelect 
+                value={selectedCategory}
+                onChange={handleCategoryChange}
+                options={categoryOptions}
+                placeholder="All Categories"
+                icon={Filter}
+                disabled={!selectedCountry}
+                className="h-full"
+             />
+          </div>
+
+          {/* 2. Buscador de Texto */}
+          <form onSubmit={handleSearch} className="relative flex-1 group">
+            <div className={`absolute -inset-1 bg-gradient-to-r from-blue-600 to-cyan-600 rounded-lg blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200 ${!selectedCountry ? 'hidden' : 'block'}`}></div>
+            
             <div className="relative flex items-center">
-              <Search className="absolute left-4 w-5 h-5 text-muted-foreground" />
+              {/* Icono Lupa adaptativo */}
+              <Search className={`absolute left-4 w-5 h-5 z-20 pointer-events-none transition-colors duration-200 ${
+                searchQuery.length > 0 
+                  ? "text-slate-900 dark:text-white" 
+                  : "text-slate-400 dark:text-muted-foreground"
+              }`} />
+              
               <input
                 type="text"
-                placeholder="Search for products (e.g., 'gloves', 'monitor')..."
-                className="w-full bg-black/50 border border-white/10 rounded-lg py-4 pl-12 pr-4 text-white placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all"
+                placeholder="Search products by name..."
+                className={`
+                  w-full rounded-lg py-4 pl-12 pr-4 border outline-none transition-all relative z-10
+                  focus:outline-none focus:ring-2
+                  
+                  /* MODO CLARO (Light Mode) */
+                  bg-white border-slate-200 text-slate-900 placeholder:text-slate-400
+                  focus:ring-blue-500/20
+                  
+                  /* MODO OSCURO (Dark Mode) */
+                  dark:bg-black/90 dark:border-white/10 dark:text-white dark:placeholder:text-muted-foreground
+                  dark:focus:ring-blue-500/50
+
+                  /* ESTADO BLOQUEADO (Disabled) */
+                  disabled:cursor-not-allowed
+                  disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200
+                  disabled:dark:bg-black/90 disabled:dark:opacity-60 disabled:dark:border-white/5
+                `}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 disabled={!selectedCountry}
               />
+              
               <button
                 type="submit"
                 disabled={!selectedCountry}
-                className="absolute right-2 bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="absolute right-2 z-30 bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-md font-medium transition-colors disabled:opacity-0 disabled:cursor-not-allowed shadow-md shadow-blue-600/20"
               >
                 Search
               </button>
             </div>
-          </div>
-          {!selectedCountry && (
-            <p className="text-center text-red-400 mt-2 text-sm">* Select a country on the map to enable search</p>
-          )}
-        </form>
+          </form>
+        </div>
+        
+        {/* Warning if no country selected */}
+        {!selectedCountry && (
+           <p className="text-center text-red-400 -mt-8 mb-8 text-sm">* Select a country above to enable search</p>
+        )}
 
         {/* Results Grid */}
         <AnimatePresence>
@@ -169,23 +229,14 @@ export function ProcurementModule() {
                             if (userRole === "user") {
                               requestApproval(product)
                             } else {
-                              // Admin logic
-                              if (isCompliant) {
-                                addToCart(product)
-                              } else {
-                                // Admin can also request approval or just approve directly?
-                                // Prompt says "admin pueda tanto comprar como aprobar".
-                                // If it's out of catalog, admin might need to "approve" it for themselves or just buy it.
-                                // Let's assume Admin can buy anything, but if it's non-compliant, maybe they just add to cart directly.
-                                addToCart(product)
-                              }
+                              addToCart(product)
                             }
                           }}
                           className={`w-full mt-4 py-2 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
                             userRole === "admin"
                               ? "bg-blue-600 hover:bg-blue-500 text-white"
                               : isCompliant
-                                ? "bg-blue-600/80 hover:bg-blue-500/80 text-white" // User can request compliant items
+                                ? "bg-blue-600/80 hover:bg-blue-500/80 text-white"
                                 : "bg-transparent border border-amber-500/50 text-amber-400 hover:bg-amber-500/10"
                           }`}
                         >
