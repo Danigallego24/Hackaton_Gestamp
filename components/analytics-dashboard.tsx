@@ -212,6 +212,105 @@ useEffect(() => {
     materiales_unicos: new Set(variacionData.map(item => item.Nombre_Estandarizado).filter(Boolean)).size
   }
 
+  // NUEVA FUNCIÓN COMBINADA para análisis de compras vs catálogo
+const analisisComprasVsCatalogo = (() => {
+  if (rawData.length === 0) return { porRegion: [], porProveedor: [] }
+
+  const regionMap = new Map<string, { 
+    fueraConCatalogo: number, 
+    fueraSinCatalogo: number, 
+    enCatalogo: number,
+    total: number 
+  }>()
+
+  const proveedorMap = new Map<string, { 
+    fueraConCatalogo: number, 
+    fueraSinCatalogo: number, 
+    enCatalogo: number,
+    total: number 
+  }>()
+
+  rawData.forEach(item => {
+    if (filtroGrafica1 !== "Todos" && item.PAIS_DETECTADO !== filtroGrafica1) {
+      return
+    }
+
+    const region = item.PAIS_DETECTADO || 'Unknown'
+    const proveedor = item.PROVEEDOR_CLEAN || 'Unknown'
+    const dinero = parseEuropeanNumber(item.Total_Dinero_Fugado)
+    const evidencia = (item.EVIDENCIA_DEL_CATALOGO || '').toLowerCase()
+
+    // Determinar el tipo de compra
+    const tieneCatalogo = evidencia.includes('catalogo') || evidencia.includes('existe')
+    const esFueraCatalogo = evidencia.includes('fuera') || evidencia.includes('no') || evidencia.includes('sin')
+
+    // Inicializar región
+    if (!regionMap.has(region)) {
+      regionMap.set(region, { fueraConCatalogo: 0, fueraSinCatalogo: 0, enCatalogo: 0, total: 0 })
+    }
+    
+    // Inicializar proveedor
+    if (!proveedorMap.has(proveedor)) {
+      proveedorMap.set(proveedor, { fueraConCatalogo: 0, fueraSinCatalogo: 0, enCatalogo: 0, total: 0 })
+    }
+
+    const regionData = regionMap.get(region)!
+    const proveedorData = proveedorMap.get(proveedor)!
+
+    if (esFueraCatalogo && tieneCatalogo) {
+      // Compra fuera de catálogo EXISTIENDO catálogo
+      regionData.fueraConCatalogo += dinero
+      proveedorData.fueraConCatalogo += dinero
+    } else if (esFueraCatalogo && !tieneCatalogo) {
+      // Compra fuera de catálogo SIN catálogo existente
+      regionData.fueraSinCatalogo += dinero
+      proveedorData.fueraSinCatalogo += dinero
+    } else if (!esFueraCatalogo && tieneCatalogo) {
+      // Compra dentro del catálogo
+      regionData.enCatalogo += dinero
+      proveedorData.enCatalogo += dinero
+    }
+
+    regionData.total += dinero
+    proveedorData.total += dinero
+  })
+
+  // Datos por región
+  const porRegion = Array.from(regionMap.entries())
+    .map(([name, data]) => ({
+      name,
+      fueraConCatalogo: data.fueraConCatalogo,
+      fueraSinCatalogo: data.fueraSinCatalogo,
+      enCatalogo: data.enCatalogo,
+      total: data.total,
+      // Métricas adicionales
+      porcentajeFueraConCatalogo: data.total > 0 ? (data.fueraConCatalogo / data.total) * 100 : 0,
+      ahorroPotencial: data.fueraConCatalogo // Dinero que se podría ahorrar
+    }))
+    .filter(item => item.total > 0)
+    .sort((a, b) => b.fueraConCatalogo - a.fueraConCatalogo)
+    .slice(0, 8)
+
+  // Datos por proveedor (top 10)
+  const porProveedor = Array.from(proveedorMap.entries())
+    .map(([name, data]) => ({
+      name: name.length > 20 ? name.substring(0, 20) + '...' : name,
+      fueraConCatalogo: data.fueraConCatalogo,
+      fueraSinCatalogo: data.fueraSinCatalogo,
+      enCatalogo: data.enCatalogo,
+      total: data.total,
+      porcentajeFueraConCatalogo: data.total > 0 ? (data.fueraConCatalogo / data.total) * 100 : 0
+    }))
+    .filter(item => item.total > 0 && (item.fueraConCatalogo > 0 || item.fueraSinCatalogo > 0))
+    .sort((a, b) => b.fueraConCatalogo - a.fueraConCatalogo)
+    .slice(0, 10)
+
+  return { porRegion, porProveedor }
+})()
+
+// Reemplazar las funciones antiguas
+const { porRegion: comprasAnalisisRegion, porProveedor: comprasAnalisisProveedor } = analisisComprasVsCatalogo
+
   // SECCIÓN 1: Materiales Fuera de Catálogo
 
   // Gráfica 1A: Materiales Comprados Fuera de Catálogo por Zona
@@ -377,7 +476,8 @@ useEffect(() => {
   })()
 
 
-// Gráfica 5: Variación de Precios por Material (MODIFICADA para usar filtroGrafica9)
+// Gráfica 5: Variación de Precios por Material - CON INFORMACIÓN DE PAÍS
+// Gráfica 5: Variación de Precios por Material - CON INFORMACIÓN DE PAÍS
 const variacionPreciosMaterial = (() => {
   const materialMap = new Map()
   
@@ -387,18 +487,23 @@ const variacionPreciosMaterial = (() => {
     }
 
     const material = item.Nombre_Estandarizado || 'Unknown'
+    const pais = item.PAIS_DETECTADO || 'Unknown'
     const precio = parseEuropeanNumber(item.Sobrecoste_Promedio_Pedido)
     
     if (!materialMap.has(material)) {
       materialMap.set(material, { 
         precios: [] as number[],
-        count: 0
+        count: 0,
+        paises: new Set<string>(),
+        detalles: [] as Array<{pais: string, precio: number}>
       })
     }
     
     const current = materialMap.get(material)
     current.precios.push(precio)
     current.count += 1
+    current.paises.add(pais)
+    current.detalles.push({ pais, precio })
   })
 
   return Array.from(materialMap.entries())
@@ -409,19 +514,30 @@ const variacionPreciosMaterial = (() => {
       const avg = precios.reduce((a: number, b: number) => a + b, 0) / precios.length
       const variacion = max - min
       
+      // Encontrar el país más común para este material
+      const paisCount = new Map<string, number>()
+      data.detalles.forEach((d: {pais: string, precio: number}) => {
+        paisCount.set(d.pais, (paisCount.get(d.pais) || 0) + 1)
+      })
+      const paisPrincipal = Array.from(paisCount.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Múltiples'
+      
       return {
         name: name.length > 20 ? name.substring(0, 20) + '...' : name,
         variacion,
         min,
         max,
         avg,
-        count: data.count
+        num_precios: data.count,
+        pais: data.paises.size === 1 ? Array.from(data.paises)[0] : paisPrincipal,
+        num_paises: data.paises.size
       }
     })
-    .filter(item => item.count >= 2)
+    .filter(item => item.num_precios >= 2)
     .sort((a, b) => b.variacion - a.variacion)
     .slice(0, 10)
 })()
+
+
 
 // Gráfica 6: Desviación de Precio Estándar (MODIFICADA para usar filtroGrafica10)
 const desviacionPrecioEstandar = (() => {
@@ -530,159 +646,273 @@ const desviacionPrecioEstandar = (() => {
         </div>
       </div>
 
-      {/* SECCIÓN 1: Materiales Fuera de Catálogo */}
-      <div className="mb-8">
-        <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-          <AlertTriangle className="w-6 h-6 text-red-500" />
-          Materiales Fuera de Catálogo
-        </h2>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Gráfica 1A: Materiales Comprados Fuera de Catálogo por Zona */}
-          <div className="glass-card rounded-xl p-6 flex flex-col">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
-              <div>
-                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-emerald-500" />
-                  Compras Fuera de Catálogo por Zona
-                </h3>
-                <p className="text-sm text-muted-foreground">Artículos comprados fuera existiendo catálogo</p>
-              </div>
-              <FiltroPais 
-                value={filtroGrafica1} 
-                onChange={setFiltroGrafica1}
-                label="Filtrar:"
-              />
-            </div>
-
-            {comprasFueraCatalogoZona.length === 0 ? (
-              <div className="h-[300px] w-full flex items-center justify-center">
-                <p className="text-muted-foreground text-sm">
-                  {filtroGrafica1 !== "Todos" ? `No hay datos para ${filtroGrafica1}` : 'No hay datos disponibles'}
-                </p>
-              </div>
-            ) : (
-              <div className="h-[300px] w-full min-w-0 relative z-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={comprasFueraCatalogoZona}>
-                    <defs>
-                      <linearGradient id="colorDinero" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.3} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis 
-                      dataKey="name" 
-                      stroke="#94a3b8" 
-                      fontSize={12} 
-                      tickLine={false} 
-                      axisLine={false}
-                    />
-                    <YAxis
-                      stroke="#94a3b8"
-                      fontSize={12}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(value) => `€${(value / 1000).toFixed(0)}k`}
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          return (
-                            <div className="glass p-3 rounded-lg border border-white/10">
-                              <p className="text-sm font-medium text-white">{payload[0].payload.name}</p>
-                              <p className="text-sm text-emerald-400">
-                                Dinero: €{payload[0].value.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
-                              </p>
-                              <p className="text-sm text-blue-400">
-                                Pedidos: {payload[0].payload.pedidos.toLocaleString('es-ES')}
-                              </p>
-                            </div>
-                          )
-                        }
-                        return null
-                      }}
-                    />
-                    <Bar dataKey="dinero" radius={[4, 4, 0, 0]} fill="url(#colorDinero)" />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
-
-          {/* Gráfica 1B: Proveedores con Compras Fuera de Catálogo vs En Catálogo */}
-          <div className="glass-card rounded-xl p-6 flex flex-col">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
-              <div>
-                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Activity className="w-5 h-5 text-orange-500" />
-                  Proveedores: Compras Fuera vs En Catálogo
-                </h3>
-                <p className="text-sm text-muted-foreground">Distribución por tipo de compra</p>
-              </div>
-              <FiltroPais 
-                value={filtroGrafica2} 
-                onChange={setFiltroGrafica2}
-                label="Filtrar:"
-              />
-            </div>
-
-            {proveedoresComplianceData.length === 0 ? (
-              <div className="h-[300px] w-full flex items-center justify-center">
-                <p className="text-muted-foreground text-sm">
-                  {filtroGrafica2 !== "Todos" ? `No hay datos para ${filtroGrafica2}` : 'No hay datos disponibles'}
-                </p>
-              </div>
-            ) : (
-              <div className="h-[300px] w-full min-w-0 relative z-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={proveedoresComplianceData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis 
-                      dataKey="name" 
-                      stroke="#94a3b8" 
-                      fontSize={11} 
-                      tickLine={false} 
-                      axisLine={false}
-                    />
-                    <YAxis
-                      stroke="#94a3b8"
-                      fontSize={12}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(value) => `€${(value / 1000).toFixed(0)}k`}
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload;
-                          return (
-                            <div className="glass p-3 rounded-lg border border-white/10">
-                              <p className="text-sm font-medium text-white">{data.name}</p>
-                              <p className="text-sm text-orange-400">
-                                Fuera Catálogo: €{data.fueraCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
-                              </p>
-                              <p className="text-sm text-green-400">
-                                En Catálogo: €{data.enCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
-                              </p>
-                              <p className="text-sm text-blue-400">
-                                Total: €{data.total.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
-                              </p>
-                            </div>
-                          )
-                        }
-                        return null
-                      }}
-                    />
-                    <Bar dataKey="fueraCatalogo" stackId="a" fill="#f97316" />
-                    <Bar dataKey="enCatalogo" stackId="a" fill="#10b981" />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
+{/* SECCIÓN 1: ANÁLISIS DE COMPRAS VS CATÁLOGO */}
+<div className="mb-8">
+  <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
+    <AlertTriangle className="w-6 h-6 text-red-500" />
+    Análisis de Compras vs Catálogo
+  </h2>
+  
+  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    {/* Gráfica Combinada 1: Compras por Región - Análisis Detallado */}
+    <div className="glass-card rounded-xl p-6 flex flex-col">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
+        <div>
+          <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+            <Layers className="w-5 h-5 text-emerald-500" />
+            Compras por Región - Detalle Catálogo
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            Comparativa: Fuera con catálogo vs Fuera sin catálogo vs En catálogo
+          </p>
         </div>
+        <FiltroPais 
+          value={filtroGrafica1} 
+          onChange={setFiltroGrafica1}
+          label="Filtrar:"
+        />
       </div>
+
+      {comprasAnalisisRegion.length === 0 ? (
+        <div className="h-[350px] w-full flex items-center justify-center">
+          <p className="text-muted-foreground text-sm">
+            {filtroGrafica1 !== "Todos" ? `No hay datos para ${filtroGrafica1}` : 'No hay datos disponibles'}
+          </p>
+        </div>
+      ) : (
+        <div className="h-[350px] w-full min-w-0 relative z-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={comprasAnalisisRegion} margin={{ bottom: 70, left: 10, right: 10 }}>
+              <defs>
+                <linearGradient id="colorFueraCon" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#ef4444" stopOpacity={0.9} />
+                  <stop offset="95%" stopColor="#ef4444" stopOpacity={0.4} />
+                </linearGradient>
+                <linearGradient id="colorFueraSin" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#f97316" stopOpacity={0.9} />
+                  <stop offset="95%" stopColor="#f97316" stopOpacity={0.4} />
+                </linearGradient>
+                <linearGradient id="colorEnCatalogo" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.9} />
+                  <stop offset="95%" stopColor="#10b981" stopOpacity={0.4} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+              <XAxis 
+                dataKey="name" 
+                stroke="#94a3b8" 
+                fontSize={11} 
+                tickLine={false} 
+                axisLine={false}
+                angle={-45}
+                textAnchor="end"
+                height={60}
+              />
+              <YAxis
+                stroke="#94a3b8"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(value) => `€${(value / 1000).toFixed(0)}k`}
+              />
+              <Tooltip
+                content={({ active, payload }) => {
+                  if (active && payload && payload.length) {
+                    const data = payload[0].payload;
+                    return (
+                      <div className="glass p-4 rounded-lg border border-white/10 min-w-[280px]">
+                        <p className="text-sm font-semibold text-white mb-2 border-b border-white/10 pb-2">
+                          {data.name}
+                        </p>
+                        <div className="space-y-2">
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-red-400">🔴 Fuera con Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.fueraConCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-orange-400">🟠 Fuera sin Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.fueraSinCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-green-400">🟢 En Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.enCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="pt-2 border-t border-white/10">
+                            <div className="flex justify-between items-center">
+                              <span className="text-xs text-blue-400">Total:</span>
+                              <span className="text-xs text-white font-bold">
+                                €{data.total.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center mt-1">
+                              <span className="text-xs text-yellow-400">% Fuera con Catálogo:</span>
+                              <span className="text-xs text-white font-bold">
+                                {data.porcentajeFueraConCatalogo.toFixed(1)}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  }
+                  return null
+                }}
+              />
+              <Legend 
+                wrapperStyle={{ 
+                  paddingTop: '10px', 
+                  fontSize: '11px',
+                  color: '#94a3b8'
+                }}
+                formatter={(value) => {
+                  const labels = {
+                    'fueraConCatalogo': '🔴 Fuera con Catálogo',
+                    'fueraSinCatalogo': '🟠 Fuera sin Catálogo', 
+                    'enCatalogo': '🟢 En Catálogo'
+                  }
+                  return <span style={{ color: '#94a3b8', fontSize: '11px' }}>{labels[value as keyof typeof labels]}</span>
+                }}
+              />
+              <Bar dataKey="fueraConCatalogo" fill="url(#colorFueraCon)" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="fueraSinCatalogo" fill="url(#colorFueraSin)" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="enCatalogo" fill="url(#colorEnCatalogo)" radius={[2, 2, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+
+    {/* Gráfica Combinada 2: Proveedores - Análisis Detallado */}
+    <div className="glass-card rounded-xl p-6 flex flex-col">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
+        <div>
+          <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+            <Activity className="w-5 h-5 text-purple-500" />
+            Proveedores - Comportamiento vs Catálogo
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            Análisis detallado por proveedor
+          </p>
+        </div>
+        <FiltroPais 
+          value={filtroGrafica1} 
+          onChange={setFiltroGrafica1}
+          label="Filtrar:"
+        />
+      </div>
+
+      {comprasAnalisisProveedor.length === 0 ? (
+        <div className="h-[350px] w-full flex items-center justify-center">
+          <p className="text-muted-foreground text-sm">
+            {filtroGrafica1 !== "Todos" ? `No hay datos para ${filtroGrafica1}` : 'No hay datos disponibles'}
+          </p>
+        </div>
+      ) : (
+        <div className="h-[350px] w-full min-w-0 relative z-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={comprasAnalisisProveedor} margin={{ bottom: 80, left: 10, right: 10 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+              <XAxis 
+                dataKey="name" 
+                stroke="#94a3b8" 
+                fontSize={10} 
+                tickLine={false} 
+                axisLine={false}
+                angle={-45}
+                textAnchor="end"
+                height={70}
+              />
+              <YAxis
+                stroke="#94a3b8"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(value) => `€${(value / 1000).toFixed(0)}k`}
+              />
+              <Tooltip
+                content={({ active, payload }) => {
+                  if (active && payload && payload.length) {
+                    const data = payload[0].payload;
+                    return (
+                      <div className="glass p-4 rounded-lg border border-white/10 min-w-[280px]">
+                        <p className="text-sm font-semibold text-white mb-2 border-b border-white/10 pb-2">
+                          {data.name}
+                        </p>
+                        <div className="space-y-2">
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-red-400">🔴 Fuera con Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.fueraConCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-orange-400">🟠 Fuera sin Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.fueraSinCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs text-green-400">🟢 En Catálogo:</span>
+                            <span className="text-xs text-white font-medium">
+                              €{data.enCatalogo.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div className="pt-2 border-t border-white/10">
+                            <div className="flex justify-between items-center">
+                              <span className="text-xs text-blue-400">Total:</span>
+                              <span className="text-xs text-white font-bold">
+                                €{data.total.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center mt-1">
+                              <span className="text-xs text-yellow-400">% Problemático:</span>
+                              <span className="text-xs text-white font-bold">
+                                {data.porcentajeFueraConCatalogo.toFixed(1)}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  }
+                  return null
+                }}
+              />
+              <Bar dataKey="fueraConCatalogo" stackId="a" fill="#ef4444" />
+              <Bar dataKey="fueraSinCatalogo" stackId="a" fill="#f97316" />
+              <Bar dataKey="enCatalogo" stackId="a" fill="#10b981" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  </div>
+
+  {/* Resumen de Métricas */}
+  <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div className="glass-card rounded-xl p-4 text-center">
+      <p className="text-sm text-red-400 mb-1">🔴 Compras Fuera con Catálogo</p>
+      <p className="text-lg font-bold text-white">
+        €{comprasAnalisisRegion.reduce((sum, item) => sum + item.fueraConCatalogo, 0).toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+      </p>
+      <p className="text-xs text-muted-foreground mt-1">Ahorro potencial inmediato</p>
+    </div>
+
+    <div className="glass-card rounded-xl p-4 text-center">
+      <p className="text-sm text-green-400 mb-1">🟢 Compras en Catálogo</p>
+      <p className="text-lg font-bold text-white">
+        €{comprasAnalisisRegion.reduce((sum, item) => sum + item.enCatalogo, 0).toLocaleString('es-ES', { minimumFractionDigits: 2 })}
+      </p>
+      <p className="text-xs text-muted-foreground mt-1">Compras optimizadas</p>
+    </div>
+  </div>
+</div>
 
       {/* SECCIÓN 2: CATÁLOGOS POTENCIALES */}
       <div className="mb-8">
@@ -877,6 +1107,8 @@ const desviacionPrecioEstandar = (() => {
           </div>
         </div>
       </div>
+
+
 
       {/* SECCIÓN 3: ANÁLISIS DE PRECIOS */}
       <div className="mb-8">

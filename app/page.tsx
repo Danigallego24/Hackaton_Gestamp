@@ -7,7 +7,7 @@ import { LoginForm } from "@/components/login-form"
 import { useAppStore } from "@/lib/store"
 // Importamos los tipos de datos reales de la BD para usarlos en el historial
 import type { SolicitudProcesada } from "@/lib/utils" 
-import { User, Bell, LogOut, ClipboardList, CheckCircle, XCircle, History, X, Clock, Sun, Moon } from "lucide-react"
+import { User, Bell, LogOut, ClipboardList, CheckCircle, XCircle, History, X, Clock, Sun, Moon, Upload } from "lucide-react"
 
 // Definimos la interfaz del historial usando los campos de SolicitudProcesada,
 // y añadimos los metadatos de historial.
@@ -58,6 +58,32 @@ export default function Page() {
   useEffect(() => {
     setVisiblePending(pendingApprovals)
   }, [pendingApprovals])
+
+  // Función para manejar la subida de archivos Excel
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) {
+      // Validar que sea un archivo Excel
+      if (file.type.includes('spreadsheet') || 
+          file.name.endsWith('.xlsx') || 
+          file.name.endsWith('.xls')) {
+        
+        // Aquí puedes procesar el archivo Excel
+        console.log('Archivo Excel subido:', file.name)
+        
+        // Ejemplo de procesamiento:
+        // - Leer el archivo con una librería como xlsx
+        // - Enviar a tu API
+        // - Actualizar el estado de la aplicación
+        
+        alert(`Archivo ${file.name} subido correctamente`)
+      } else {
+        alert('Por favor, sube un archivo Excel válido (.xlsx o .xls)')
+      }
+    }
+    // Resetear el input para permitir subir el mismo archivo otra vez
+    event.target.value = ''
+  }
 
   // Función de proceso modificada para usar los campos de SolicitudProcesada
   const handleProcess = (id: string, status: 'approved' | 'rejected') => {
@@ -141,6 +167,25 @@ export default function Page() {
                 )}
               </button>
 
+              {/* Botón Subir Excel */}
+              <div className="relative">
+                <input
+                  type="file"
+                  id="excel-upload"
+                  accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                  onChange={handleFileUpload}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+                <button
+                  className="p-2 rounded-full transition-colors
+                    hover:bg-slate-200/50 text-slate-600
+                    dark:hover:bg-white/5 dark:text-muted-foreground"
+                  title="Subir archivo Excel"
+                >
+                  <Upload className="w-5 h-5" />
+                </button>
+              </div>
+
               {/* Notificaciones */}
               <button className="relative p-2 rounded-full transition-colors
                 hover:bg-slate-200/50 text-slate-600
@@ -183,6 +228,7 @@ export default function Page() {
         </div>
       </nav>
 
+      {/* Resto del código permanece igual */}
       {/* Main Content */}
       <div className="pt-20">
         <section className="relative">
