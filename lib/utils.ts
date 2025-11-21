@@ -47,7 +47,7 @@ const COUNTRY_GEO_MAP: { [key: string]: { name: string, lat: number, lng: number
     'DE': { name: 'Alemania', lat: 51.1657, lng: 10.4515 },
     'US': { name: 'Estados Unidos', lat: 37.0902, lng: -95.7129 },
     'MX': { name: 'México', lat: 23.6345, lng: -102.5528 },
-    'CN': { name: 'China', lat: 35.8617, lng: 104.1954 },
+    'CN': { name: 'China', lat: 35.8617, lng: 104.1954 }, 
     'FR': { name: 'Francia', lat: 46.2276, lng: 2.2137 },
     'BR': { name: 'Brasil', lat: -14.2350, lng: -51.9253 },
     'Desconocido': { name: 'Desconocido', lat: 0, lng: 0 },

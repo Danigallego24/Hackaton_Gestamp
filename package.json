@@ -1,6 +1,7 @@
 {
   "name": "my-v0-project",
   "version": "0.1.0",
+  "type": "module",
   "private": true,
   "scripts": {
     "build": "next build",
@@ -80,7 +81,7 @@
     "tailwindcss": "^4.1.9",
     "tw-animate-css": "1.3.3",
     "typescript": "^5"
-  },
+   },
   "description": "Proyecto para la resolución del reto Gestamp propuesto para el Hackaton 2025",
   "main": "index.js",
   "directories": {
@@ -93,7 +94,6 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "bugs": {
     "url": "https://github.com/Danigallego24/Hackaton_Gestamp/issues"
   },

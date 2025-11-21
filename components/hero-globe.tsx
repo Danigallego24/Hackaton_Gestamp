@@ -15,6 +15,91 @@ interface HeroGlobeProps {
   isDarkMode?: boolean
 }
 
+// Configuración de la API
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"
+
+interface AuditoriaItem {
+  PAIS_DETECTADO: string
+  UNIT_CLEAN: string
+  PROVEEDOR_CLEAN: string
+  EVIDENCIA_DEL_CATALOGO: string
+  Total_Pedidos_Incorrectos: string
+  Total_Dinero_Fugado: string
+}
+
+// Mapeo de nombres de países a códigos ISO
+const COUNTRY_NAME_TO_CODE: { [key: string]: string } = {
+  'ESPAÑA': 'ES',
+  'SPAIN': 'ES',
+  'ALEMANIA': 'DE',
+  'GERMANY': 'DE',
+  'ESTADOS UNIDOS': 'US',
+  'UNITED STATES': 'US',
+  'USA': 'US',
+  'MÉXICO': 'MX',
+  'MEXICO': 'MX',
+  'CHINA': 'CN',
+  'FRANCIA': 'FR',
+  'FRANCE': 'FR',
+  'BRASIL': 'BR',
+  'BRAZIL': 'BR',
+  'REINO UNIDO': 'GB',
+  'UNITED KINGDOM': 'GB',
+  'UK': 'GB',
+  'ITALIA': 'IT',
+  'ITALY': 'IT',
+  'JAPÓN': 'JP',
+  'JAPAN': 'JP',
+  'COREA DEL SUR': 'KR',
+  'SOUTH KOREA': 'KR',
+  'INDIA': 'IN',
+  'CANADÁ': 'CA',
+  'CANADA': 'CA',
+  'AUSTRALIA': 'AU',
+  'PORTUGAL': 'PT',
+  'PAÍSES BAJOS': 'NL',
+  'NETHERLANDS': 'NL',
+  'BÉLGICA': 'BE',
+  'BELGIUM': 'BE',
+  'SUECIA': 'SE',
+  'SWEDEN': 'SE',
+  'POLONIA': 'PL',
+  'POLAND': 'PL',
+  'TURQUÍA': 'TR',
+  'TURKEY': 'TR',
+  'ARGENTINA': 'AR',
+  'CHILE': 'CL',
+  'COLOMBIA': 'CO',
+  'PERÚ': 'PE',
+  'PERU': 'PE',
+  'MARRUECOS': 'MA',
+  'MOROCCO': 'MA',
+  'SUDÁFRICA': 'ZA',
+  'SOUTH AFRICA': 'ZA',
+  'RUMANÍA': 'RO',
+  'ROMANIA': 'RO',
+  'REPÚBLICA CHECA': 'CZ',
+  'CZECH REPUBLIC': 'CZ',
+  'HUNGRÍA': 'HU',
+  'HUNGARY': 'HU',
+  'ESLOVAQUIA': 'SK',
+  'SLOVAKIA': 'SK',
+  'AUSTRIA': 'AT',
+  'SUIZA': 'CH',
+  'SWITZERLAND': 'CH',
+  'NORUEGA': 'NO',
+  'NORWAY': 'NO',
+  'DINAMARCA': 'DK',
+  'DENMARK': 'DK',
+  'FINLANDIA': 'FI',
+  'FINLAND': 'FI',
+};
+
+function normalizeCountryName(countryName: string): string {
+  const normalized = countryName.toUpperCase().trim();
+  return COUNTRY_NAME_TO_CODE[normalized] || normalized;
+}
+
 // --- HOOK DE DATOS (Fetch y Transformación) ---
 function useGlobeData() {
     const [data, setData] = useState<CountryGlobeData[]>([]);
@@ -22,25 +107,63 @@ function useGlobeData() {
     const [error, setError] = useState<string | null>(null);
     const setAllTransactions = useAppStore(state => state.setAllTransactions);
     
-
     useEffect(() => {
         async function fetchData() {
             try {
                 setIsLoading(true);
-                // 1. Fetch de los datos de la BD
-                const response = await fetch('/api/resultados'); 
+                // 1. Fetch de los datos de auditoría
+                const response = await fetch(`${API_BASE_URL}/api/auditoria/?limit=1000`);
                 
                 if (!response.ok) {
                     throw new Error(`Error ${response.status}: Fallo al cargar datos de la API.`);
                 }
                 
-                const rawData: SolicitudProcesada[] = await response.json();
+                const auditoriaData: AuditoriaItem[] = await response.json();
                 
-                // 2. Almacenamos las transacciones crudas en el store para usarlas en el Compliance Hub
+                console.log('Datos recibidos:', auditoriaData.length, 'items');
+                console.log('Primer item:', auditoriaData[0]);
+                
+                // 2. Transformar datos de auditoría al formato SolicitudProcesada
+                const rawData: SolicitudProcesada[] = auditoriaData.map((item, index) => {
+                    const paisCode = normalizeCountryName(item.PAIS_DETECTADO || 'Desconocido');
+                    
+                    return {
+                        id: `${item.PROVEEDOR_CLEAN}-${index}`,
+                        descripcion: item.EVIDENCIA_DEL_CATALOGO || 'No description',
+                        nombre_estandar: item.EVIDENCIA_DEL_CATALOGO || 'Unknown',
+                        ubicacion: {
+                            pais: paisCode, // Ahora usamos el código ISO
+                            region: item.UNIT_CLEAN || 'Unknown'
+                        },
+                        datos_financieros: {
+                            costo_varianza: parseFloat(item.Total_Dinero_Fugado?.replace(',', '.') || '0'),
+                            unidad_compra: item.UNIT_CLEAN || 'Unknown',
+                            commodity: item.EVIDENCIA_DEL_CATALOGO || 'Other'
+                        },
+                        proveedor: {
+                            nombre: item.PROVEEDOR_CLEAN || 'Unknown',
+                            erp_id: `ERP-${item.PROVEEDOR_CLEAN}-${index}`
+                        },
+                        meta: {
+                            fecha_solicitud: new Date().toISOString(),
+                            estado: 'pending',
+                            tipo: 'tail_spend',
+                            es_punchout: false
+                        }
+                    };
+                });
+                
+                console.log('Datos transformados:', rawData.length, 'items');
+                console.log('Países únicos:', [...new Set(rawData.map(r => r.ubicacion.pais))]);
+                
+                // 3. Almacenamos las transacciones en el store
                 setAllTransactions(rawData);
 
-                // 3. Transformamos para el Globo
+                // 4. Transformamos para el Globo usando la función existente
                 const transformedData = transformRawDataToGlobe(rawData);
+                
+                console.log('Datos del globo:', transformedData.length, 'países');
+                console.log('Países con coordenadas:', transformedData);
                 
                 setData(transformedData);
                 setError(null);
@@ -52,7 +175,7 @@ function useGlobeData() {
             }
         }
         fetchData();
-    }, [setAllTransactions]); // Dependencia del store
+    }, [setAllTransactions]);
 
     return { data, isLoading, error };
 }
@@ -78,7 +201,6 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
   // Sincronizar los marcadores del globo con los datos obtenidos
   const globeMarkers = useMemo(() => {
     return allCountriesData.map(c => ({ 
-      // 🐛 CORRECCIÓN DEL ERROR TS2322: Aseguramos que la ubicación es una tupla [number, number]
       location: [c.lat, c.lng] as [number, number], 
       size: 0.05 
     }));
@@ -144,6 +266,9 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
         <h2 className="text-xl font-bold dark:text-white">Error de Carga de Datos</h2>
         <p className="text-slate-500 dark:text-muted-foreground max-w-md">
           {error || "No se encontraron datos de transacciones geo-categorizadas para mostrar."}
+        </p>
+        <p className="text-xs text-slate-400 mt-2">
+          Revisa la consola del navegador (F12) para más detalles
         </p>
       </div>
     );
@@ -230,7 +355,7 @@ export function HeroGlobe({ isDarkMode = true }: HeroGlobeProps) {
             >
               <h3 className={`font-bold flex items-center gap-2 ${isDarkMode ? "text-white" : "text-slate-900"}`}>
                 <Truck className="w-4 h-4 text-amber-500" />
-                Proveedores en {selectedCountry.code}
+                Proveedores en {selectedCountry.name}
               </h3>
               <button
                 onClick={() => setSelectedCountry(null)}
